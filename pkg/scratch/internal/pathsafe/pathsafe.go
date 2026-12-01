@@ -288,9 +288,15 @@ func copyFileFromPath(root, dstClean, src string, perm os.FileMode) error {
 func copyFileFromFS(root, dstClean string, fsys fs.FS, name string) error {
 	var perm os.FileMode
 	if info, err := fs.Stat(fsys, name); err == nil {
-		// embed.FS reports 0444; force user-writable so a later
-		// WriteFile to the same rel is not blocked by the seed's mode.
-		perm = info.Mode().Perm()&0o777 | 0o200
+		// A source without permission bits (an fstest.MapFS file
+		// without a Mode) leaves perm zero, so copyFromReader applies
+		// defaultFilePerm. Any other source keeps its bits and gains
+		// owner read and write: embed.FS reports 0444, and a later
+		// WriteFile to the same rel must not be blocked by the seed's
+		// mode.
+		if p := info.Mode().Perm(); p != 0 {
+			perm = p | 0o600
+		}
 	}
 	f, err := fsys.Open(name)
 	if err != nil {
