@@ -190,6 +190,59 @@ func TestSeedFSOverEmbedMode(t *testing.T) {
 	}
 }
 
+func TestSeedFSFileModes(t *testing.T) {
+	// Checks the mode bits rather than reading the files back, so it
+	// also fails as root, which ignores a write-only mode.
+	cases := []struct {
+		name string
+		mode fs.FileMode
+		want os.FileMode
+	}{
+		{"none", 0, 0o644},
+		{"readonly", 0o444, 0o644},
+		{"executable", 0o755, 0o755},
+		{"writeonly", 0o200, 0o600},
+		{"group", 0o040, 0o640},
+	}
+	fixtures := fstest.MapFS{}
+	for _, c := range cases {
+		fixtures["root/"+c.name] = &fstest.MapFile{Data: []byte(c.name), Mode: c.mode}
+	}
+	e := newEnv(t)
+	if err := e.SeedFS("mounted", fixtures, "root"); err != nil {
+		t.Fatalf("SeedFS: %v", err)
+	}
+	ref := t.TempDir()
+	for _, c := range cases {
+		fi, err := os.Stat(filepath.Join(e.Root(), "mounted", c.name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, want := fi.Mode().Perm(), createdPerm(t, ref, c.name, c.want); got != want {
+			t.Errorf("source mode %#o: seeded %#o, want %#o", c.mode, got, want)
+		}
+	}
+}
+
+// createdPerm returns the permission a file created with perm has
+// under the process umask.
+func createdPerm(t *testing.T, dir, name string, perm os.FileMode) os.FileMode {
+	t.Helper()
+	path := filepath.Join(dir, name)
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fi.Mode().Perm()
+}
+
 func TestCleanupRemovesRoot(t *testing.T) {
 	parent := t.TempDir()
 	e, err := scratch.New(scratch.WithRootParent(parent))
